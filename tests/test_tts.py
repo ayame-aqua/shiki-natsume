@@ -186,3 +186,51 @@ def test_assistant_audio_skips_empty_speech(tmp_path: Path) -> None:
     socket = _FakeSocket(tts)
     asyncio.run(_send_assistant_audio(socket, outbound))
     assert socket.sent == []
+
+
+def test_ws_sends_text_before_translate_and_skips_translate_when_tts_cooling(
+    tmp_path: Path,
+) -> None:
+    from src.api.ws import _run_inbound
+    from src.core.agent import Agent
+    from src.core.session import SessionStore
+    from src.core.types import InboundMessage
+    from src.gateway import Gateway
+    from src.memory.store import MemoryStore
+    from tests.test_agent import PERSONA, FakeLLM
+
+    tts = SoVitsTts(ref_dir=tmp_path / "refs", cache_dir=tmp_path / "cache")
+    tts._mark_unavailable()
+    assert tts.is_available() is False
+
+    llm = FakeLLM(
+        [
+            '知道了\n\n[[natsume]]\n{"emotion":"neutral","silent":false,"memory_candidates":[]}',
+        ]
+    )
+    agent = Agent(
+        persona_path=str(PERSONA),
+        llm=llm,  # type: ignore[arg-type]
+        sessions=SessionStore(max_turns=40),
+        memory=MemoryStore(),
+    )
+    gateway = Gateway(dedup_ttl_s=600, agent=agent)
+    socket = _FakeSocket(tts)
+    inbound = InboundMessage(
+        message_id="m-cool",
+        channel="web",
+        chat_type="dm",
+        chat_id="web:local",
+        sender_id="user",
+        sender_name="你",
+        text="在吗",
+    )
+    asyncio.run(_run_inbound(socket, gateway, inbound))
+    assert len(llm.calls) == 1
+    types_and_states = [(frame.get("type"), frame.get("state")) for frame in socket.sent]
+    assert types_and_states == [
+        ("status", "thinking"),
+        ("assistant_text", None),
+        ("status", "tts_failed"),
+        ("status", "idle"),
+    ]

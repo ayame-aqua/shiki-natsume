@@ -95,8 +95,8 @@ def embedding_id_for(episode_id: int) -> str:
 
 
 def distance_to_score(distance: float) -> float:
-    """L2 归一化向量：score = 1 - d²/2，裁到 0～1。"""
-    cosine = 1.0 - (float(distance) ** 2) / 2.0
+    """L2 归一化向量：LanceDB L2 返回平方距离 d²，故 cos = 1 - d²/2，裁到 0～1。"""
+    cosine = 1.0 - float(distance) / 2.0
     return max(0.0, min(1.0, cosine))
 
 

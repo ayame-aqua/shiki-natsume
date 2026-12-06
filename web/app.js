@@ -37,8 +37,12 @@ const VAD_FLOOR_MIN = 0.008;
 const VAD_REPORT_MS = 200;
 const ANALYSER_FFT_SIZE = 2048;
 const LIP_SYNC_FFT_SIZE = 256;
+const WS_RECONNECT_BASE_MS = 1000;
+const WS_RECONNECT_MAX_MS = 15000;
 
 let socket = null;
+let reconnectTimer = null;
+let reconnectDelayMs = WS_RECONNECT_BASE_MS;
 let busy = false;
 let currentAudio = null;
 let liveMode = false;
@@ -616,22 +620,47 @@ function sendText() {
   socket.send(JSON.stringify({ type: "user_text", message_id: messageId, text }));
 }
 
+function scheduleReconnect() {
+  if (reconnectTimer !== null) {
+    return;
+  }
+  const waitMs = reconnectDelayMs;
+  reconnectDelayMs = Math.min(reconnectDelayMs * 2, WS_RECONNECT_MAX_MS);
+  setStatus(`掉线了，${Math.ceil(waitMs / 1000)} 秒后重连…`);
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+  }, waitMs);
+}
+
 function connect() {
+  if (reconnectTimer !== null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  socket = new WebSocket(`${proto}://${location.host}/ws/chat`);
-  socket.addEventListener("open", () => {
+  const nextSocket = new WebSocket(`${proto}://${location.host}/ws/chat`);
+  socket = nextSocket;
+  nextSocket.addEventListener("open", () => {
+    if (socket !== nextSocket) {
+      return;
+    }
+    reconnectDelayMs = WS_RECONNECT_BASE_MS;
     setStatus(listeningStatus());
     syncComposer();
   });
-  socket.addEventListener("close", () => {
+  nextSocket.addEventListener("close", () => {
+    if (socket !== nextSocket) {
+      return;
+    }
     if (liveMode) {
       stopLive();
     }
-    setStatus("掉线了，刷新页面");
     busy = false;
     syncComposer();
+    scheduleReconnect();
   });
-  socket.addEventListener("message", (event) => {
+  nextSocket.addEventListener("message", (event) => {
     let frame;
     try {
       frame = JSON.parse(event.data);

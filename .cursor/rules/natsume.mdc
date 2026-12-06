@@ -9,12 +9,12 @@ alwaysApply: true
 
 GitHub 仓库与本地目录名为 `shiki-natsume`。**角色不要写成亚托莉。**
 
-**每次改完都发一版。** 不要只改文件不打版本。
+**每次改前先写开发文档，改完必过 CI 并推送发版。** 不要跳过文档，也不要只改文件不跑 CI / 不推送。
 
 1. `git tag --sort=v:refname` 取最新 `v0.x`，小版本 +1。只增不改旧 tag。
-2. 新建 `docs/变更/<版本>.md`。写清版本、做了什么、改哪些文件、为什么。总纲里的「版本」字段改成本轮版本号。
+2. **动代码前**先新建 `docs/变更/<版本>.md`，写清版本、做什么、为什么、计划改哪些文件、验证标准与未做；改完后再回填实际改动，并同步 `docs/变更/README.md`、总纲 `docs/开发计划/开发文档.md` 与 `pyproject.toml` 版本号。
 3. 后端一律 **Python 3.11+**。
-4. `git status` / `diff` / `log` 看完再提交。
+4. 本地跑通全部 CI 检查（`ruff check`、`ruff format --check`、`pytest`、`node --test desktop/window_bounds.test.js`、`python -m compileall -q src`），并检查 `git status` / `diff` / `log` 无敏感或禁止入库文件。
 5. **禁止** `git config`。提交与打 tag 用：`git -c user.name="ayame-aqua" -c user.email="ayameaqua.lewis.tang@gmail.com"`
 6. `git tag -a <版本> -m "..."`。
 7. `git push origin main` 且 `git push origin <版本>`。等 `.github/workflows/ci.yml`。红了就修；再发一版出**新版本**，不要改旧 tag。

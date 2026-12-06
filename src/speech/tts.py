@@ -75,6 +75,10 @@ class SoVitsTts:
     def _mark_unavailable(self) -> None:
         self._unreachable_until = time.monotonic() + TTS_UNREACHABLE_COOLDOWN_S
 
+    def is_available(self) -> bool:
+        """冷却期内直接跳过翻译与合成，避免浪费 LLM/连接。"""
+        return time.monotonic() >= self._unreachable_until
+
     async def synthesize_to_cache(self, text: str, emotion: str) -> CachedClip:
         speech = (text or "").strip()
         if not speech:

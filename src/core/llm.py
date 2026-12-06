@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 from collections.abc import AsyncIterator, Sequence
@@ -38,6 +39,23 @@ class LLMClient:
         self._timeout_s = timeout_s
         self._disable_thinking = disable_thinking
         self._url = _completions_url(base_url)
+        self._client: httpx.AsyncClient | None = None
+        self._client_loop: asyncio.AbstractEventLoop | None = None
+
+    def _http_client(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        if self._client is not None and not self._client.is_closed and self._client_loop is loop:
+            return self._client
+        self._client = httpx.AsyncClient(timeout=self._timeout_s)
+        self._client_loop = loop
+        return self._client
+
+    async def aclose(self) -> None:
+        client = self._client
+        self._client = None
+        self._client_loop = None
+        if client is not None and not client.is_closed:
+            await client.aclose()
 
     async def chat(self, messages: Sequence[ChatMessage], *, model: str | None = None) -> str:
         payload: dict[str, Any] = {
@@ -51,8 +69,8 @@ class LLMClient:
             "Content-Type": "application/json",
         }
         try:
-            async with httpx.AsyncClient(timeout=self._timeout_s) as client:
-                response = await client.post(self._url, json=payload, headers=headers)
+            client = self._http_client()
+            response = await client.post(self._url, json=payload, headers=headers)
         except httpx.HTTPError as exc:
             logger.warning("llm http failed error=%s", type(exc).__name__)
             raise LLMError("llm request failed") from exc

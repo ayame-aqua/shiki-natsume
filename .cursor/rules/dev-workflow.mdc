@@ -1,0 +1,28 @@
+---
+description: 每次修改前先写开发文档，开发完成后必过本地 CI 并提交打 tag 与 git push
+alwaysApply: true
+---
+
+# 开发门禁：先文档，后编码，完必 CI + Push
+
+每次对仓库进行代码、配置或结构修改时，必须按顺序执行：
+
+## 1. 修改前（先写开发文档）
+
+1. 执行 `git tag --sort=v:refname` 取最新 `v0.x`，小版本 `+1` 确定本轮目标版本。
+2. 先创建 `docs/变更/<版本>.md`，写清「做什么、为什么、计划改动文件、验收标准、未做」。
+3. 文档落盘后再开始改代码（可参考 `.agents/skills/pre-change-doc/SKILL.md`）。
+
+## 2. 开发后（全量 CI + 发版推送）
+
+1. 回填 `docs/变更/<版本>.md` 实际改动与验证结果，同步 `docs/变更/README.md`、`docs/开发计划/开发文档.md`、`pyproject.toml`（及 `README.md` 版本号）。
+2. 本地全量运行 CI 检查，全部通过才允许提交：
+   - `ruff check src tests`
+   - `ruff format --check src tests`
+   - `pytest`
+   - `node --test desktop/window_bounds.test.js`
+   - `python -m compileall -q src`
+3. 核对 `git status` / `git diff`，确认不夹带 `.env`、`data/`、密钥、权重或官方拆包资源。
+4. 禁止 `git config`；使用 `git -c user.name="ayame-aqua" -c user.email="ayameaqua.lewis.tang@gmail.com"` 提交并 `tag -a <版本>`。
+5. 执行 `git push origin main` 和 `git push origin <版本>`（详细 SOP 见 `.agents/skills/ci-and-release/SKILL.md`）。
+6. 远端 `.github/workflows/ci.yml` 失败时，修复后发新小版本，严禁改写旧 tag。

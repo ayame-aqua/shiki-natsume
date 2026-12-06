@@ -85,6 +85,11 @@ function createWindow() {
     stopProactiveTimer();
   });
 
+  mainWindow.webContents.on('did-finish-load', () => {
+    void syncDndToBackend();
+    void syncVisionPauseToBackend();
+  });
+
   mainWindow.webContents.on('did-fail-load', (_event, _errorCode, errorDescription) => {
     console.error('Failed to load FastAPI:', errorDescription);
     console.error('先启动 python -m src.main，确认 http://127.0.0.1:8787 可访问');
@@ -111,6 +116,12 @@ function showMainWindow() {
   }
 }
 
+function reloadMainWindow() {
+  if (mainWindow) {
+    mainWindow.loadURL(FASTAPI_URL);
+  }
+}
+
 function updateTrayMenu() {
   if (!tray) {
     return;
@@ -120,6 +131,7 @@ function updateTrayMenu() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '显示窗口', click: showMainWindow },
+      { label: '重新加载', click: reloadMainWindow },
       { type: 'separator' },
       {
         label: '勿扰模式',

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from typing import Final
@@ -47,8 +48,15 @@ class Agent:
         self._memory = memory or MemoryStore()
         self._living_notes = living_notes
         self._extract_every_n = max(0, int(extract_every_n))
+        self._background_tasks: set[asyncio.Task[None]] = set()
 
-    async def run(self, inbound: InboundMessage) -> OutboundMessage:
+    async def run(
+        self,
+        inbound: InboundMessage,
+        *,
+        translate: bool = True,
+        run_extract: bool = True,
+    ) -> OutboundMessage:
         is_system = inbound.chat_type == "system"
         if not is_system and self._living_notes is not None and looks_like_correction(inbound.text):
             await absorb_correction(
@@ -114,7 +122,7 @@ class Agent:
         if not zh:
             raise LLMError("empty speech after parse")
 
-        speech_ja = await chinese_to_japanese(self._llm, zh)
+        speech_ja = await chinese_to_japanese(self._llm, zh) if translate else ""
         outbound = OutboundMessage(
             message_id=str(uuid.uuid4()),
             reply_to_id=inbound.message_id,
@@ -138,17 +146,58 @@ class Agent:
                 speech_ja=speech_ja or None,
             ),
         )
-        if not is_system:
+        if not is_system and run_extract:
             await self._maybe_extract(inbound.chat_id)
         return outbound
 
-    async def _maybe_extract(self, chat_id: str) -> None:
-        if self._extract_every_n <= 0:
+    async def ensure_speech_ja(self, outbound: OutboundMessage) -> str | None:
+        """热路径先发中文气泡后，再按需补译日语供 TTS。"""
+        if outbound.speech_ja:
+            return outbound.speech_ja
+        zh = "\n".join(outbound.texts).strip()
+        if not zh:
+            return None
+        speech_ja = await chinese_to_japanese(self._llm, zh)
+        if speech_ja:
+            outbound.speech_ja = speech_ja
+            return speech_ja
+        return None
+
+    def schedule_extract(self, chat_id: str) -> asyncio.Task[None] | None:
+        """到期时把记忆抽取丢到后台任务，不卡住本轮对话返回。"""
+        if not self._is_extract_due(chat_id):
+            return None
+        task = asyncio.create_task(self._maybe_extract(chat_id))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._on_background_done)
+        return task
+
+    async def aclose(self) -> None:
+        tasks = list(self._background_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _on_background_done(self, task: asyncio.Task[None]) -> None:
+        self._background_tasks.discard(task)
+        if task.cancelled():
             return
+        exc = task.exception()
+        if exc is not None:
+            logger.error("agent background task failed name=%s", task.get_name(), exc_info=exc)
+
+    def _is_extract_due(self, chat_id: str) -> bool:
+        if self._extract_every_n <= 0:
+            return False
         history = self._sessions.history(chat_id)
         user_n = sum(1 for turn in history if turn.role == "user")
-        if user_n == 0 or user_n % self._extract_every_n != 0:
+        return user_n > 0 and user_n % self._extract_every_n == 0
+
+    async def _maybe_extract(self, chat_id: str) -> None:
+        if not self._is_extract_due(chat_id):
             return
+        history = self._sessions.history(chat_id)
         window = history[-self._extract_every_n * 2 :]
         try:
             await extract_pending(self._llm, self._memory, window, chat_id=chat_id)

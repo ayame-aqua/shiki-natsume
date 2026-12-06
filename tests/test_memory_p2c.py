@@ -106,7 +106,24 @@ def test_mood_delta_helpers() -> None:
     assert praise.affection > 0
     assert order.irritation > 0
     assert distance_to_score(0.0) == 1.0
+    assert abs(distance_to_score(1.2) - 0.4) < 1e-6
     assert distance_to_score(2.0) == 0.0
+    assert distance_to_score(4.0) == 0.0
+
+
+def test_lancedb_distance_matches_cosine(tmp_path: Path) -> None:
+    import math
+
+    from src.memory.constants import EMBED_DIM
+    from src.memory.vectors import EpisodeIndex, embedding_id_for
+
+    index = EpisodeIndex(tmp_path / "vectors")
+    base = [1.0] + [0.0] * (EMBED_DIM - 1)
+    cos_04 = [0.4, math.sqrt(1.0 - 0.16)] + [0.0] * (EMBED_DIM - 2)
+    index.upsert(embedding_id_for(1), 1, cos_04)
+    hits = index.search(base, k=1)
+    assert len(hits) == 1
+    assert abs(hits[0].score - 0.4) < 1e-4
 
 
 def test_export_markdown_not_empty(tmp_path: Path) -> None:

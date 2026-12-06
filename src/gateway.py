@@ -91,7 +91,13 @@ class Gateway:
             return None
         return entry.outbound
 
-    async def handle(self, inbound: InboundMessage) -> HandleResult:
+    async def handle(
+        self,
+        inbound: InboundMessage,
+        *,
+        translate: bool = True,
+        run_extract: bool = True,
+    ) -> HandleResult:
         status = self.begin(inbound)
         if status == DUPLICATE:
             cached = self.cached_outbound(inbound)
@@ -105,7 +111,14 @@ class Gateway:
             return HandleResult(error_code=LLM_FAILED)
 
         try:
-            outbound = await self.agent.run(inbound)
+            if isinstance(self.agent, Agent):
+                outbound = await self.agent.run(
+                    inbound,
+                    translate=translate,
+                    run_extract=run_extract,
+                )
+            else:
+                outbound = await self.agent.run(inbound)
         except LLMError:
             logger.exception("gateway llm failed message_id=%s", inbound.message_id)
             self.fail(inbound)

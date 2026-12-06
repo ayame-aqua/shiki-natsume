@@ -138,3 +138,61 @@ def test_agent_absorbs_correction_into_prompt(tmp_path: Path) -> None:
     asyncio.run(agent.run(_inbound("m1", "这句有点ooc了")))
     assert "拆成几分" in notes.as_block()
     assert "拆成几分" in llm.calls[1][0]["content"]
+
+
+def test_agent_deferred_translate_and_background_extract(tmp_path: Path) -> None:
+    llm = FakeLLM(
+        [
+            '行吧\n\n[[natsume]]\n{"emotion":"neutral","silent":false,"memory_candidates":[]}',
+            "まあいいけど",
+            '{"facts":[{"key":"prefers.coffee","value":"加糖"}],"impression":null,"diary":null}',
+        ]
+    )
+    memory = MemoryStore(tmp_path / "memory.sqlite", seed=False, vector_path=tmp_path / "vectors")
+    agent = Agent(
+        persona_path=str(PERSONA),
+        llm=llm,  # type: ignore[arg-type]
+        sessions=SessionStore(max_turns=40),
+        memory=memory,
+        extract_every_n=1,
+    )
+
+    async def scenario() -> None:
+        outbound = await agent.run(
+            _inbound("m1", "今天喝加糖咖啡"),
+            translate=False,
+            run_extract=False,
+        )
+        assert outbound.texts == ["行吧"]
+        assert outbound.speech_ja is None
+        assert len(llm.calls) == 1
+        assert memory.get_by_key("prefers.coffee") is None
+
+        speech_ja = await agent.ensure_speech_ja(outbound)
+        assert speech_ja == "まあいいけど"
+        assert outbound.speech_ja == "まあいいけど"
+
+        task = agent.schedule_extract("web:local")
+        assert task is not None
+        await task
+        fact = memory.get_by_key("prefers.coffee")
+        assert fact is not None
+        assert fact.status == "pending"
+        await agent.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_llm_client_reuses_http_client_within_loop() -> None:
+    from src.core.llm import LLMClient
+
+    client = LLMClient(api_key="test-key", base_url="https://api.example.com", model="test-model")
+
+    async def scenario() -> None:
+        first = client._http_client()
+        second = client._http_client()
+        assert first is second
+        await client.aclose()
+        assert first.is_closed
+
+    asyncio.run(scenario())
